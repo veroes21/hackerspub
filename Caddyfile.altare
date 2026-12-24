@@ -1,0 +1,55 @@
+# Caddy configuration for the Altare single-container image.
+# The route order is copied from upstream Caddyfile.dev. Keep it the same:
+# DEPLOYMENT.md says the API must get the two exact association files before
+# the protocol catch-all gets /.well-known/*.
+# Difference from Caddyfile.dev: this proxy listens on 8001 and has no TLS of
+# its own. Altare terminates TLS in front of port 8001, and the image runs with
+# BEHIND_PROXY=true, so this file sends X-Forwarded-Proto: https upstream.
+{
+	auto_https off
+	servers :8001 {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
+(proxy_headers) {
+	header_up X-Forwarded-For {client_ip}
+	header_up X-Forwarded-Proto https
+}
+
+:8001 {
+	route {
+		@internal_health path /health
+		handle @internal_health {
+			respond 404
+		}
+
+		@associations path /.well-known/assetlinks.json /.well-known/apple-app-site-association
+		handle @associations {
+			reverse_proxy 127.0.0.1:8080 {
+				import proxy_headers
+			}
+		}
+
+		@protocol path /.well-known/* /ap/* /nodeinfo/*
+		handle @protocol {
+			reverse_proxy 127.0.0.1:8081 {
+				import proxy_headers
+			}
+		}
+
+		@api path /graphql /graphql/* /medium-uploads /medium-uploads/* /media/*
+		handle @api {
+			reverse_proxy 127.0.0.1:8080 {
+				import proxy_headers
+			}
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:3000 {
+				import proxy_headers
+			}
+		}
+	}
+}

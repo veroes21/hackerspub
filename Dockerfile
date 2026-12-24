@@ -120,13 +120,21 @@ FROM docker.io/debian:13-slim
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Runtime needs ffmpeg (media processing) and ca-certificates (HTTPS).
+# Runtime needs ffmpeg (media processing), ca-certificates (HTTPS), and the
+# shared libraries that the Redis 8 binary from redis:8-trixie links against.
 # build-essential, curl, jq, etc. stay in the builder stage only.
 RUN apt-get update && apt-get -y --no-install-recommends install \
-  ca-certificates ffmpeg && \
+  ca-certificates ffmpeg libssl3t64 libsystemd0 libzstd1 liblz4-1 liblzma5 \
+  libcap2 libgcrypt20 libgpg-error0 && \
   dpkg --compare-versions \
     "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419+deb13u1 && \
   rm -rf /var/lib/apt/lists/*
+
+# Altare single-container additions: Redis 8 (official image binary, same
+# Debian 13 base) and Caddy as the single-port reverse proxy.
+COPY --from=docker.io/library/redis:8-trixie /usr/local/bin/redis-server /usr/local/bin/redis-server
+COPY --from=docker.io/library/redis:8-trixie /usr/local/bin/redis-cli /usr/local/bin/redis-cli
+COPY --from=docker.io/library/caddy:2.10-alpine /usr/bin/caddy /usr/bin/caddy
 
 ENV MISE_DATA_DIR="/mise"
 ENV MISE_CONFIG_DIR="/mise"
@@ -155,8 +163,16 @@ COPY --from=prod-deps /app/web-next/node_modules /app/web-next/node_modules
 # the final image's `/app/mise.toml`.
 RUN mise trust /app/mise.toml
 
-EXPOSE 3000 8080
-# This image serves web-next, GraphQL, and worker roles. Their probes differ,
-# so deployment definitions must select the matching `prod:hc:*` task.
+# Entrypoint and proxy config for the Altare single-container image. The
+# entrypoint runs migrations, Redis, all four roles, and Caddy on port 8001.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY Caddyfile.altare /etc/caddy/Caddyfile
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Redis keeps its AOF files in /data/redis.
+VOLUME [ "/data" ]
+EXPOSE 8001
+# The container serves all roles plus the proxy on one port, so the upstream
+# per-role probes do not apply here.
 HEALTHCHECK NONE
-CMD ["mise", "run", "prod:web-next"]
+ENTRYPOINT [ "/usr/local/bin/docker-entrypoint.sh" ]
