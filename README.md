@@ -75,6 +75,7 @@ New files:
  -  `.github/workflows/altare.yml`: builds and pushes
     `ghcr.io/veroes21/hackerspub:latest` on each push to `main`.
     Upstream `.github/workflows/main.yml` is not changed.
+ -  `.github/workflows/sync-upstream.yml`: daily sync with upstream (below).
 
 All other files are from upstream. To update, merge
 `hackers-pub/hackerspub` `main` into this fork and keep the files above.
@@ -186,3 +187,25 @@ runners and Sentry secrets).
 
 Not verified by the author: a full image build in GitHub Actions and a real
 run on Altare need to happen in CI and on the host.
+
+### Following upstream
+
+`.github/workflows/sync-upstream.yml` runs every day at 03:17 UTC (and on
+manual `workflow_dispatch`). It adds the `upstream` remote
+(`https://github.com/hackers-pub/hackerspub.git`), fetches upstream `main`, and:
+
+ -  does nothing when upstream `main` is already part of our `main`;
+ -  when the merge is clean, merges upstream `main` into our `main`, pushes it,
+    and starts `altare.yml` (`gh workflow run altare.yml --ref main`) so the
+    image is rebuilt. A push made with the default `GITHUB_TOKEN` does not
+    start other workflows, so the dispatch step is needed;
+ -  when the merge conflicts, aborts the merge, leaves our `main` unchanged,
+    and opens (or updates) an open issue titled
+    "Upstream sync needs a manual merge" with the conflicting files and the
+    upstream commit.
+
+The inherited upstream workflows (`main.yml`, `chromatic.yml`) are disabled in
+this fork because they need the upstream `namespace-profile-*` self-hosted
+runners. Only `altare.yml` and `sync-upstream.yml` run here. The workflow uses
+only the default `GITHUB_TOKEN` (`contents: write`, `issues: write`,
+`actions: write`); no personal tokens are stored.
