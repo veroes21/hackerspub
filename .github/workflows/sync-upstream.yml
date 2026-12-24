@@ -1,0 +1,104 @@
+name: Sync upstream main
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream main
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/hackers-pub/hackerspub.git
+          git fetch --no-tags upstream main
+          upstream_sha=$(git rev-parse upstream/main)
+          echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Upstream has nothing new (upstream main is $upstream_sha)."
+            echo "Upstream has nothing new (upstream main is \`$upstream_sha\`). Nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "result=up-to-date" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Upstream main $upstream_sha is new. Trying a clean merge."
+          if git merge --no-ff --no-edit \
+            -m "Merge upstream hackers-pub/hackerspub main ($upstream_sha)" \
+            upstream/main; then
+            git push origin HEAD:main
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+            echo "Merged upstream main \`$upstream_sha\` into \`main\` and pushed. \`altare.yml\` is started to rebuild the image." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          conflicts=$(git diff --name-only --diff-filter=U || true)
+          git merge --abort || true
+          if [ -z "$conflicts" ]; then
+            conflicts="(git did not list unmerged files; see the workflow log)"
+          fi
+          printf '%s\n' "$conflicts" > "$RUNNER_TEMP/conflicts.txt"
+          echo "result=conflict" >> "$GITHUB_OUTPUT"
+          echo "Merge conflict with upstream main \`$upstream_sha\`. Our \`main\` is unchanged. An issue is opened or updated." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start image rebuild
+        if: steps.merge.outputs.result == 'merged'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run altare.yml --ref main
+
+      - name: Open or update conflict issue
+        if: steps.merge.outputs.result == 'conflict'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          title="Upstream sync needs a manual merge"
+          conflicts=$(cat "$RUNNER_TEMP/conflicts.txt")
+          file_list=$(printf '%s\n' "$conflicts" | sed 's/^/- `/; s/$/`/')
+          body=$(cat <<EOF
+          The daily upstream sync could not merge \`hackers-pub/hackerspub\` main into this fork's \`main\` without a conflict.
+
+          - Upstream commit: $UPSTREAM_SHA (https://github.com/hackers-pub/hackerspub/commit/$UPSTREAM_SHA)
+          - Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          - Time (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          Conflicting files:
+
+          $file_list
+
+          Our \`main\` was not changed. Merge upstream main by hand on a branch, keep our Altare files, and close this issue.
+          EOF
+          )
+          existing=$(gh issue list --state open --limit 100 --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --body "$body"
+            echo "Updated existing issue #$existing with the new conflict details." >> "$GITHUB_STEP_SUMMARY"
+          else
+            url=$(gh issue create --title "$title" --body "$body")
+            echo "Opened $url for the merge conflict." >> "$GITHUB_STEP_SUMMARY"
+          fi
