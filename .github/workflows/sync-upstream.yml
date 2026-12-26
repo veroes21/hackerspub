@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
   issues: write
-  actions: write
+  packages: write
 
 concurrency:
   group: sync-upstream
@@ -17,6 +17,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.merge.outputs.result }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -62,12 +64,6 @@ jobs:
           echo "result=conflict" >> "$GITHUB_OUTPUT"
           echo "Merge conflict with upstream main \`$upstream_sha\`. Our \`main\` is unchanged. An issue is opened or updated." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start image rebuild
-        if: steps.merge.outputs.result == 'merged'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run altare.yml --ref main
-
       - name: Open or update conflict issue
         if: steps.merge.outputs.result == 'conflict'
         env:
@@ -102,3 +98,11 @@ jobs:
             url=$(gh issue create --title "$title" --body "$body")
             echo "Opened $url for the merge conflict." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  rebuild:
+    needs: sync
+    if: needs.sync.outputs.result == 'merged'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/altare.yml

@@ -196,9 +196,10 @@ manual `workflow_dispatch`). It adds the `upstream` remote
 
  -  does nothing when upstream `main` is already part of our `main`;
  -  when the merge is clean, merges upstream `main` into our `main`, pushes it,
-    and starts `altare.yml` (`gh workflow run altare.yml --ref main`) so the
-    image is rebuilt. A push made with the default `GITHUB_TOKEN` does not
-    start other workflows, so the dispatch step is needed;
+    and then the `rebuild` job calls `altare.yml` as a reusable workflow
+    (`uses: ./.github/workflows/altare.yml`) so the image is rebuilt. A push
+    made with the default `GITHUB_TOKEN` does not start other workflows, so a
+    workflow call is used;
  -  when the merge conflicts, aborts the merge, leaves our `main` unchanged,
     and opens (or updates) an open issue titled
     "Upstream sync needs a manual merge" with the conflicting files and the
@@ -208,4 +209,4 @@ The inherited upstream workflows (`main.yml`, `chromatic.yml`) are disabled in
 this fork because they need the upstream `namespace-profile-*` self-hosted
 runners. Only `altare.yml` and `sync-upstream.yml` run here. The workflow uses
 only the default `GITHUB_TOKEN` (`contents: write`, `issues: write`,
-`actions: write`); no personal tokens are stored.
+`packages: write`); no personal tokens are stored.
