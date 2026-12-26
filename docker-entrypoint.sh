@@ -20,6 +20,11 @@
 #   API_URL  = http://127.0.0.1:8080/graphql
 #   HTTP_HOST = 0.0.0.0
 #   MISE_NO_ENV = 1 (there is no .env file in the image)
+#
+# Optional one-shot hook: when ONESHOT_COMMAND is set and not empty, this
+# script runs that command after Redis is ready, stops Redis, and exits with
+# the command's exit code. No role starts in that case. Example:
+#   ONESHOT_COMMAND="mise run addaccount you@example.com"
 set -Eeuo pipefail
 
 log() { printf '[entrypoint] %s\n' "$*" ; }
@@ -161,6 +166,19 @@ case "$admission_result" in
         fatal "Cannot create or check the admission ledger in Redis (EVAL result: '$admission_result')."
         ;;
 esac
+
+# --- Optional one-shot command ----------------------------------------------
+# Runs after Redis is ready, in /app, with the same exported env as the roles.
+# Then Redis stops and the container exits with the command's exit code.
+if [ -n "${ONESHOT_COMMAND:-}" ] ; then
+    log "Running one-shot command: $ONESHOT_COMMAND"
+    oneshot_status=0
+    bash -lc "$ONESHOT_COMMAND" || oneshot_status=$?
+    log "One-shot command exited with status $oneshot_status. Stopping Redis."
+    stop_children
+    log "Redis stopped. One-shot mode done."
+    exit "$oneshot_status"
+fi
 
 # --- 4. Worker --------------------------------------------------------------
 # Exactly one worker. It has no HTTP port and must never sit behind a proxy.
